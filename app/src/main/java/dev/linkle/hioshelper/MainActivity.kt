@@ -10,7 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -27,6 +27,7 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -35,6 +36,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -68,6 +70,13 @@ fun AppRoot() {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     val shell by Shell.state.collectAsState()
     val snack = remember { SnackbarHostState() }
+    // Shizuku events can be missed (e.g. HiOS freezing us in the background), so poll until connected.
+    LaunchedEffect(shell) {
+        while (shell != Shell.State.Ready) {
+            delay(2000)
+            Shell.refresh()
+        }
+    }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -79,11 +88,12 @@ fun AppRoot() {
             NavigationBar {
                 NavigationBarItem(tab == 0, { tab = 0 }, { Icon(Icons.Filled.Delete, null) }, label = { Text("Debloat") })
                 NavigationBarItem(tab == 1, { tab = 1 }, { Icon(Icons.Filled.Lock, null) }, label = { Text("Keep alive") })
-                NavigationBarItem(tab == 2, { tab = 2 }, { Icon(Icons.Filled.List, null) }, label = { Text("History") })
+                NavigationBarItem(tab == 2, { tab = 2 }, { Icon(Icons.AutoMirrored.Filled.List, null) }, label = { Text("History") })
             }
         },
         snackbarHost = { SnackbarHost(snack) },
     ) { pad ->
+        if (DiagState.open) DiagnosticsDialog()
         Box(Modifier.padding(pad)) {
             when (tab) {
                 0 -> DebloatScreen(shell, snack)

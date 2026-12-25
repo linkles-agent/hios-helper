@@ -1,6 +1,20 @@
 package dev.linkle.hioshelper
 
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.font.FontFamily
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -132,6 +146,7 @@ fun ShizukuChip(state: Shell.State) {
     }
     Row(
         Modifier.padding(end = 12.dp).clip(RoundedCornerShape(50))
+            .clickable { DiagState.open = true }
             .background(MaterialTheme.colorScheme.surfaceVariant)
             .padding(horizontal = 10.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -189,8 +204,61 @@ fun SetupCard(state: Shell.State) {
                             "Shizuku stops after a reboot; start it again the same way."
                     )
                     Button({ ctx.openShizuku() }) { Text(if (installed) "Open Shizuku" else "Get Shizuku") }
+                    if (installed) Text(
+                        "Shizuku says it's running but this stays red? Close HiOS Helper from Recents and open it again: " +
+                            "Shizuku only hands over its connection when an app starts. Also allow Shizuku to auto-start in Phone Master.",
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                 }
             }
+            if (state == Shell.State.NeedsPermission) Text(
+                "No pop-up? HiOS may be blocking it. Open Shizuku → Authorized applications and switch HiOS Helper on there.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            if (state == Shell.State.Connecting) Text(
+                "Taking long? Tap Details and send a screenshot.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            TextButton({ DiagState.open = true }, contentPadding = PaddingValues(0.dp)) { Text("Details") }
         }
     }
+}
+
+object DiagState {
+    var open by mutableStateOf(false)
+}
+
+@Composable
+fun DiagnosticsDialog() {
+    val ctx = LocalContext.current
+    var tick by remember { mutableIntStateOf(0) }
+    val text = remember(tick) { Shell.diagnostics(ctx) }
+    LaunchedEffect(Unit) {
+        while (true) { kotlinx.coroutines.delay(1500); tick++ }
+    }
+    AlertDialog(
+        onDismissRequest = { DiagState.open = false },
+        title = { Text("Shizuku details") },
+        text = {
+            Text(
+                text,
+                Modifier.verticalScroll(rememberScrollState()),
+                fontFamily = FontFamily.Monospace,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        },
+        confirmButton = {
+            TextButton({
+                val cm = ctx.getSystemService(ClipboardManager::class.java)
+                cm.setPrimaryClip(ClipData.newPlainText("HiOS Helper diagnostics", text))
+                ctx.toast("Copied")
+            }) { Text("Copy") }
+        },
+        dismissButton = {
+            Row {
+                TextButton({ Shell.requestPermission(); Shell.refresh(); tick++ }) { Text("Retry") }
+                TextButton({ DiagState.open = false }) { Text("Close") }
+            }
+        },
+    )
 }
