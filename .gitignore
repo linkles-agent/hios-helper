@@ -7,3 +7,4 @@ keystore.properties
 *.apk
 .kotlin/
 build.log
+dist/

@@ -1,10 +1,16 @@
 package dev.linkle.hioshelper
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
@@ -39,15 +45,52 @@ import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
+    private val notifPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent { AppTheme { AppRoot() } }
+        askNotificationsOnce()
+        handle(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handle(intent)
+    }
+
+    private fun handle(intent: Intent?) {
+        if (intent?.getBooleanExtra(Notifier.EXTRA_INSTALL, false) == true) {
+            intent.removeExtra(Notifier.EXTRA_INSTALL)
+            Updater.startUpdate(this, relaunch = true)
+        }
+    }
+
+    /** Update notifications need this on Android 13+. Asked once. */
+    private fun askNotificationsOnce() {
+        if (Build.VERSION.SDK_INT < 33) return
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return
+        val prefs = getSharedPreferences("ui", MODE_PRIVATE)
+        if (prefs.getBoolean("asked_notifications", false)) return
+        prefs.edit().putBoolean("asked_notifications", true).apply()
+        notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        App.visible = true
+    }
+
+    override fun onStop() {
+        App.visible = false
+        super.onStop()
     }
 
     override fun onResume() {
         super.onResume()
         Shell.refresh()
+        Updater.checkIfDue(this)
     }
 }
 
@@ -80,7 +123,7 @@ fun AppRoot() {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(listOf("Debloat", "Keep alive", "History")[tab]) },
+                title = { Text(listOf("Debloat", "Keep alive", "History", "App")[tab]) },
                 actions = { ShizukuChip(shell) },
             )
         },
@@ -89,16 +132,21 @@ fun AppRoot() {
                 NavigationBarItem(tab == 0, { tab = 0 }, { Icon(Icons.Filled.Delete, null) }, label = { Text("Debloat") })
                 NavigationBarItem(tab == 1, { tab = 1 }, { Icon(Icons.Filled.Lock, null) }, label = { Text("Keep alive") })
                 NavigationBarItem(tab == 2, { tab = 2 }, { Icon(Icons.AutoMirrored.Filled.List, null) }, label = { Text("History") })
+                NavigationBarItem(tab == 3, { tab = 3 }, { Icon(Icons.Filled.Settings, null) }, label = { Text("App") })
             }
         },
         snackbarHost = { SnackbarHost(snack) },
     ) { pad ->
         if (DiagState.open) DiagnosticsDialog()
-        Box(Modifier.padding(pad)) {
-            when (tab) {
-                0 -> DebloatScreen(shell, snack)
-                1 -> KeepAliveScreen(shell, snack)
-                else -> HistoryScreen(shell, snack)
+        Column(Modifier.padding(pad)) {
+            if (tab != 3) UpdateBanner()
+            Box(Modifier.weight(1f)) {
+                when (tab) {
+                    0 -> DebloatScreen(shell, snack)
+                    1 -> KeepAliveScreen(shell, snack)
+                    2 -> HistoryScreen(shell, snack)
+                    else -> AppScreen()
+                }
             }
         }
     }

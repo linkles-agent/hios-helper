@@ -72,4 +72,22 @@ class ParsersTest {
         assertEquals(Rating.Unsafe, db["com.transsion.hilauncher"]?.rating)
         assertTrue(db.values.all { it.rating != Rating.Unlisted })
     }
+
+    @Test fun updateManifest() {
+        val sha = "a".repeat(64)
+        val info = Parsers.parseUpdateManifest(
+            """{"versionCode":3,"versionName":"1.1.0","apk":"https://github.com/linkles-agent/hios-helper/releases/download/v1.1.0/HiOS-Helper-1.1.0.apk","sha256":"$sha","size":123,"notes":"hi"}"""
+        )
+        assertEquals(3, info.versionCode)
+        assertEquals("1.1.0", info.versionName)
+        assertEquals(123L, info.size)
+        val bad = runCatching {
+            Parsers.parseUpdateManifest("""{"versionCode":3,"versionName":"x","apk":"https://evil.example/x.apk","sha256":"$sha"}""")
+        }
+        assertTrue(bad.isFailure)
+        val badSha = runCatching {
+            Parsers.parseUpdateManifest("""{"versionCode":3,"versionName":"x","apk":"https://github.com/a/b.apk","sha256":"nope"}""")
+        }
+        assertTrue(badSha.isFailure)
+    }
 }

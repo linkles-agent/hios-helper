@@ -1,9 +1,21 @@
 package dev.linkle.hioshelper
 
+import org.json.JSONObject
+
 /** Result of a shell command run through Shizuku. */
 data class ShellResult(val code: Int, val out: String) {
     val ok: Boolean get() = code == 0
 }
+
+/** Contents of update.json attached to each GitHub release. */
+data class UpdateInfo(
+    val versionCode: Int,
+    val versionName: String,
+    val apkUrl: String,
+    val sha256: String,
+    val size: Long,
+    val notes: String,
+)
 
 /** Pure parsing helpers (no Android dependencies, unit-tested). */
 object Parsers {
@@ -85,5 +97,24 @@ object Parsers {
             .removeSuffix("Activity").removeSuffix("Act")
         return simple.replace(Regex("(?<=[a-z0-9])(?=[A-Z])"), " ")
             .replace('_', ' ').trim().ifEmpty { cls }
+    }
+
+    private val SHA256 = Regex("^[0-9a-fA-F]{64}$")
+
+    fun parseUpdateManifest(text: String): UpdateInfo {
+        val o = JSONObject(text)
+        val info = UpdateInfo(
+            versionCode = o.getInt("versionCode"),
+            versionName = o.getString("versionName"),
+            apkUrl = o.getString("apk"),
+            sha256 = o.getString("sha256"),
+            size = o.optLong("size", 0L),
+            notes = o.optString("notes", ""),
+        )
+        require(info.apkUrl.startsWith("https://github.com/") || info.apkUrl.startsWith("https://objects.githubusercontent.com/")) {
+            "unexpected download host"
+        }
+        require(SHA256.matches(info.sha256)) { "bad checksum in update.json" }
+        return info
     }
 }
