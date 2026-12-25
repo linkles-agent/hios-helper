@@ -111,4 +111,24 @@ class ParsersTest {
         assertEquals(20, r.get(java.util.Calendar.MINUTE))
         assertEquals(15 + 90 * 3, QuickAlarm.cycleMinutes(3))
     }
+
+    private fun pkg(id: String, label: String, r: Rating, apk: Long, upd: Long) = Pkg(
+        id = id, label = label, system = true, state = AppState.Enabled,
+        uad = if (r == Rating.Unlisted) null else UadEntry("Oem", r, ""), hios = true, protectedReason = null,
+        apkBytes = apk, updated = upd,
+    )
+
+    @Test fun sorting() {
+        val a = pkg("com.b.store", "Palm Store", Rating.Recommended, 50, 3)
+        val b = pkg("com.a.clock", "clock", Rating.Advanced, 10, 9)
+        val c = pkg("com.c.launcher", "HiOS Launcher", Rating.Unsafe, 30, 1)
+        val l = listOf(a, b, c)
+        assertEquals(listOf(a, b, c), l.sortedWith(sortComparator(SortBy.Rating, emptyMap())))
+        assertEquals(listOf(b, c, a), l.sortedWith(sortComparator(SortBy.Name, emptyMap())))
+        assertEquals(listOf(a, c, b), l.sortedWith(sortComparator(SortBy.Size, emptyMap()).reversed()))
+        // full sizes override APK sizes when known
+        assertEquals(listOf(b, a, c), l.sortedWith(sortComparator(SortBy.Size, mapOf("com.a.clock" to 999L)).reversed()))
+        assertEquals(listOf(b, a, c), l.sortedWith(sortComparator(SortBy.Updated, emptyMap()).reversed()))
+        assertEquals(listOf(b, a, c), l.sortedWith(sortComparator(SortBy.Package, emptyMap())))
+    }
 }

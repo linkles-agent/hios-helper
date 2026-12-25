@@ -36,6 +36,10 @@ data class Pkg(
     val hios: Boolean,
     /** Non-null when HiOS Helper refuses to disable/uninstall this app. */
     val protectedReason: String?,
+    /** Size of the APK files (base + splits); always available. */
+    val apkBytes: Long = 0L,
+    /** Last install/update time. */
+    val updated: Long = 0L,
 ) {
     val rating: Rating get() = uad?.rating ?: Rating.Unlisted
 }
@@ -86,15 +90,21 @@ object Packages {
         val pm = ctx.packageManager
         val db = BloatDb.get(ctx)
         val prot = protectedReasons(ctx)
-        return pm.getInstalledApplications(SCAN_FLAGS)
-            .map { build(ctx, it, db, prot) }
+        return pm.getInstalledPackages(SCAN_FLAGS)
+            .mapNotNull { pi -> pi.applicationInfo?.let { build(ctx, it, db, prot, pi.lastUpdateTime) } }
             .sortedWith(compareBy<Pkg>({ it.rating.ordinal }, { it.label.lowercase() }))
     }
 
     @Suppress("DEPRECATION")
     fun one(ctx: Context, id: String): Pkg? {
-        val ai = runCatching { ctx.packageManager.getApplicationInfo(id, SCAN_FLAGS) }.getOrNull() ?: return null
-        return build(ctx, ai, BloatDb.get(ctx), protectedReasons(ctx))
+        val pi = runCatching { ctx.packageManager.getPackageInfo(id, SCAN_FLAGS) }.getOrNull() ?: return null
+        val ai = pi.applicationInfo ?: return null
+        return build(ctx, ai, BloatDb.get(ctx), protectedReasons(ctx), pi.lastUpdateTime)
+    }
+
+    private fun apkSize(ai: ApplicationInfo): Long {
+        val paths = listOfNotNull(ai.sourceDir) + ai.splitSourceDirs.orEmpty()
+        return paths.sumOf { runCatching { java.io.File(it).length() }.getOrDefault(0L) }
     }
 
     @Suppress("DEPRECATION")
@@ -113,7 +123,9 @@ object Packages {
         return if (disabled) AppState.Disabled else AppState.Enabled
     }
 
-    private fun build(ctx: Context, ai: ApplicationInfo, db: Map<String, UadEntry>, prot: Map<String, String>): Pkg {
+    private fun build(
+        ctx: Context, ai: ApplicationInfo, db: Map<String, UadEntry>, prot: Map<String, String>, updated: Long,
+    ): Pkg {
         val pm = ctx.packageManager
         val label = runCatching { ai.loadLabel(pm).toString() }.getOrNull()?.takeIf { it.isNotBlank() } ?: ai.packageName
         return Pkg(
@@ -124,6 +136,8 @@ object Packages {
             uad = db[ai.packageName],
             hios = isHios(ai.packageName),
             protectedReason = prot[ai.packageName],
+            apkBytes = apkSize(ai),
+            updated = updated,
         )
     }
 

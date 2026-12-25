@@ -24,6 +24,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -76,6 +78,22 @@ private fun Pkg.matches(scope: Scope, ratings: Set<Rating>, q: String): Boolean 
         (q.isBlank() || label.contains(q, true) || id.contains(q, true))
 }
 
+enum class SortBy(val label: String, val defaultDesc: Boolean) {
+    Rating("Safety rating", false),
+    Name("Name", false),
+    Size("Size", true),
+    Updated("Last updated", true),
+    Package("Package name", false),
+}
+
+fun sortComparator(by: SortBy, sizes: Map<String, Long>): Comparator<Pkg> = when (by) {
+    SortBy.Rating -> compareBy<Pkg>({ it.rating.ordinal }, { it.label.lowercase() })
+    SortBy.Name -> compareBy<Pkg>({ it.label.lowercase() }, { it.id })
+    SortBy.Size -> compareBy<Pkg>({ sizes[it.id] ?: it.apkBytes }, { it.label.lowercase() })
+    SortBy.Updated -> compareBy<Pkg>({ it.updated }, { it.label.lowercase() })
+    SortBy.Package -> compareBy<Pkg> { it.id }
+}
+
 fun ratingHint(r: Rating): String = when (r) {
     Rating.Recommended -> "Safe: removing it shouldn't break anything important."
     Rating.Advanced -> "Advanced: may remove a feature you use. Read the description first."
@@ -101,8 +119,30 @@ fun DebloatScreen(shell: Shell.State, snack: SnackbarHostState) {
     var pending by remember { mutableStateOf<Pair<Actions.Op, List<Pkg>>?>(null) }
     var progress by remember { mutableStateOf<String?>(null) }
 
+    val uiPrefs = remember { ctx.getSharedPreferences("ui", android.content.Context.MODE_PRIVATE) }
+    var sortBy by remember {
+        mutableStateOf(runCatching { SortBy.valueOf(uiPrefs.getString("debloat_sort", null) ?: "") }.getOrDefault(SortBy.Rating))
+    }
+    var sortDesc by remember { mutableStateOf(uiPrefs.getBoolean("debloat_desc", false)) }
+    var sortMenu by remember { mutableStateOf(false) }
+    var sizes by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
+    var sizeAccess by remember { mutableStateOf(Sizes.hasAccess(ctx)) }
+
     val list = all
-    val shown = remember(list, query, filter, ratings) { list?.filter { it.matches(filter, ratings, query) } ?: emptyList() }
+    // Full sizes need usage access; Shizuku can grant it silently.
+    LaunchedEffect(list, shell, sizeAccess) {
+        if (list == null) return@LaunchedEffect
+        if (!sizeAccess && shell == Shell.State.Ready) sizeAccess = Sizes.grantViaShizuku(ctx)
+        if (sizeAccess) sizes = withContext(Dispatchers.IO) { Sizes.full(ctx, list.map { it.id }) }
+    }
+    val shown = remember(list, query, filter, ratings, sortBy, sortDesc, sizes) {
+        val c = sortComparator(sortBy, sizes)
+        list?.filter { it.matches(filter, ratings, query) }?.sortedWith(if (sortDesc) c.reversed() else c) ?: emptyList()
+    }
+    fun setSort(by: SortBy, desc: Boolean) {
+        sortBy = by; sortDesc = desc
+        uiPrefs.edit().putString("debloat_sort", by.name).putBoolean("debloat_desc", desc).apply()
+    }
     val ready = shell == Shell.State.Ready
 
     fun run(op: Actions.Op, pkgs: List<Pkg>) {
@@ -156,11 +196,38 @@ fun DebloatScreen(shell: Shell.State, snack: SnackbarHostState) {
                 Modifier.weight(1f),
                 style = MaterialTheme.typography.bodySmall,
             )
+            Box {
+                TextButton({ sortMenu = true }) { Text(sortBy.label) }
+                DropdownMenu(sortMenu, { sortMenu = false }) {
+                    for (s in SortBy.entries) {
+                        DropdownMenuItem(
+                            text = { Text(s.label + if (s == sortBy) "  ✓" else "") },
+                            onClick = { sortMenu = false; setSort(s, if (s == sortBy) sortDesc else s.defaultDesc) },
+                        )
+                    }
+                }
+            }
+            TextButton({ setSort(sortBy, !sortDesc) }) { Text(if (sortDesc) "↓" else "↑") }
             TextButton({
                 selected = shown.filter { it.rating == Rating.Recommended && it.state == AppState.Enabled && it.protectedReason == null }
                     .map { it.id }.toSet()
             }) { Text("Select safe") }
-            IconButton({ all = null; reload++ }) { Icon(Icons.Filled.Refresh, "Reload") }
+            IconButton({ all = null; sizeAccess = Sizes.hasAccess(ctx); reload++ }) { Icon(Icons.Filled.Refresh, "Reload") }
+        }
+        if (sortBy == SortBy.Size && !sizeAccess && list != null) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Showing APK sizes only. Full sizes (with data) need usage access.",
+                    Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                TextButton({
+                    if (!ctx.tryStart(android.content.Intent(android.provider.Settings.ACTION_USAGE_ACCESS_SETTINGS))) {
+                        ctx.toast("Can't open usage access settings")
+                    }
+                }) { Text("Allow") }
+            }
         }
         progress?.let {
             LinearProgressIndicator(Modifier.fillMaxWidth().padding(horizontal = 12.dp))
@@ -173,6 +240,7 @@ fun DebloatScreen(shell: Shell.State, snack: SnackbarHostState) {
                 items(shown, key = { it.id }) { p ->
                     PkgRow(
                         p = p,
+                        size = sizes[p.id] ?: p.apkBytes,
                         checked = p.id in selected,
                         onCheck = { c -> selected = if (c) selected + p.id else selected - p.id },
                         onClick = { detail = p.id },
@@ -247,7 +315,8 @@ fun DebloatScreen(shell: Shell.State, snack: SnackbarHostState) {
 }
 
 @Composable
-fun PkgRow(p: Pkg, checked: Boolean, onCheck: (Boolean) -> Unit, onClick: () -> Unit) {
+fun PkgRow(p: Pkg, size: Long, checked: Boolean, onCheck: (Boolean) -> Unit, onClick: () -> Unit) {
+    val ctx = LocalContext.current
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(start = 4.dp, end = 12.dp, top = 2.dp, bottom = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -258,7 +327,8 @@ fun PkgRow(p: Pkg, checked: Boolean, onCheck: (Boolean) -> Unit, onClick: () -> 
         Column(Modifier.weight(1f)) {
             Text(p.label, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyLarge)
             Text(
-                p.id, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                if (size > 0) "${android.text.format.Formatter.formatShortFileSize(ctx, size)} · ${p.id}" else p.id,
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
