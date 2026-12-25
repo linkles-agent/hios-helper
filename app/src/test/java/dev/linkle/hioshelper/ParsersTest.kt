@@ -1,0 +1,75 @@
+package dev.linkle.hioshelper
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+class ParsersTest {
+    @Test fun packageNames() {
+        assertTrue(Parsers.isValidPackage("com.transsion.phonemaster"))
+        assertTrue(Parsers.isValidPackage("net.bat.store"))
+        assertFalse(Parsers.isValidPackage("com.foo; reboot"))
+        assertFalse(Parsers.isValidPackage("android")) // single segment never goes into a command
+        assertFalse(Parsers.isValidPackage("com.foo bar"))
+        assertFalse(Parsers.isValidPackage("\$(id).x"))
+        assertTrue(Parsers.isValidClass("com.transsion.phonemaster.AutoStartActivity\$Inner"))
+        assertFalse(Parsers.isValidClass("com.a/b;rm"))
+    }
+
+    @Test fun decode() {
+        assertEquals(ShellResult(0, "Success"), Parsers.decodeShell("0\nSuccess\n"))
+        assertEquals(255, Parsers.decodeShell("255\nException occurred").code)
+        assertEquals(-1, Parsers.decodeShell(null).code)
+        assertEquals(ShellResult(0, ""), Parsers.decodeShell("0\n"))
+    }
+
+    @Test fun deviceIdle() {
+        val out = """
+            system-excidle,com.android.providers.downloads,10045
+            system,com.google.android.gms,10120
+            user,com.whatsapp,10230
+            user,dev.linkle.skywidgets,10301
+        """.trimIndent()
+        val m = Parsers.parseDeviceIdleWhitelist(out)
+        assertEquals(setOf("user"), m["com.whatsapp"])
+        assertEquals(setOf("system"), m["com.google.android.gms"])
+        assertTrue("dev.linkle.skywidgets" in m)
+        assertNull(m["com.nope"])
+    }
+
+    @Test fun appOps() {
+        assertEquals("ignore", Parsers.parseAppOpMode("RUN_ANY_IN_BACKGROUND: ignore; time=+2d3h ago", "RUN_ANY_IN_BACKGROUND"))
+        assertEquals("allow", Parsers.parseAppOpMode("RUN_ANY_IN_BACKGROUND: allow", "RUN_ANY_IN_BACKGROUND"))
+        assertNull(Parsers.parseAppOpMode("No operations.", "RUN_ANY_IN_BACKGROUND"))
+        // RUN_IN_BACKGROUND must not match RUN_ANY_IN_BACKGROUND lines and vice versa
+        assertNull(Parsers.parseAppOpMode("RUN_ANY_IN_BACKGROUND: ignore", "RUN_IN_BACKGROUND"))
+        assertEquals("ignore", Parsers.parseAppOpMode("Uid mode: RUN_IN_BACKGROUND: ignore", "RUN_IN_BACKGROUND"))
+        assertTrue(Parsers.isRestrictiveMode("ignore"))
+        assertFalse(Parsers.isRestrictiveMode(null))
+        assertFalse(Parsers.isRestrictiveMode("allow"))
+    }
+
+    @Test fun buckets() {
+        assertEquals(10, Parsers.parseBucket("10\n"))
+        assertEquals("Exempted", Parsers.bucketName(5))
+        assertEquals("Restricted", Parsers.bucketName(45))
+        assertNull(Parsers.parseBucket("Exception"))
+    }
+
+    @Test fun pretty() {
+        assertEquals("Auto Start Manager", Parsers.prettyClass("com.transsion.phonemaster.AutoStartManagerActivity"))
+        assertEquals("Power Usage Summary", Parsers.prettyClass("com.android.settings.Settings\$PowerUsageSummaryActivity"))
+    }
+
+    @Test fun bundledListParses() {
+        val db = BloatDb.parse(File("src/main/assets/uad.json").readText())
+        assertTrue(db.size > 5000)
+        assertEquals(Rating.Recommended, db["com.transsnet.store"]?.rating) // Palm Store
+        assertEquals(Rating.Recommended, db["com.transsion.phonemaster"]?.rating)
+        assertEquals(Rating.Unsafe, db["com.transsion.hilauncher"]?.rating)
+        assertTrue(db.values.all { it.rating != Rating.Unlisted })
+    }
+}
