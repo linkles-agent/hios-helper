@@ -117,4 +117,34 @@ object Parsers {
         require(SHA256.matches(info.sha256)) { "bad checksum in update.json" }
         return info
     }
+
+    private val HM = Regex("^(\\d+)h(?:(\\d+)m?)?$")
+    private val M = Regex("^(\\d+)(?:m|min)?$")
+
+    /** "15, 30, 1h, 1h30, 90m" -> [15, 30, 60, 90]. Keeps 1..1439 minutes, sorted, max 12. */
+    fun parsePresets(text: String): List<Int> =
+        text.lowercase().split(Regex("[,;\\s]+")).mapNotNull { raw ->
+            val t = raw.trim()
+            if (t.isEmpty()) return@mapNotNull null
+            HM.matchEntire(t)?.let { m ->
+                val h = m.groupValues[1].toIntOrNull() ?: return@mapNotNull null
+                val mm = m.groupValues[2].ifEmpty { "0" }.toIntOrNull() ?: return@mapNotNull null
+                return@mapNotNull h * 60 + mm
+            }
+            M.matchEntire(t)?.groupValues?.get(1)?.toIntOrNull()
+        }.filter { it in 1..1439 }.distinct().sorted().take(12)
+
+    /** 45 -> "45 min", 60 -> "1 h", 90 -> "1 h 30". */
+    fun durationLabel(min: Int): String = when {
+        min < 60 -> "$min min"
+        min % 60 == 0 -> "${min / 60} h"
+        else -> "${min / 60} h ${min % 60}"
+    }
+
+    /** Inverse of [parsePresets] for one value: 45 -> "45", 90 -> "1h30". */
+    fun presetToken(min: Int): String = when {
+        min < 60 -> "$min"
+        min % 60 == 0 -> "${min / 60}h"
+        else -> "${min / 60}h${min % 60}"
+    }
 }

@@ -42,9 +42,19 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import kotlinx.coroutines.delay
 
+object Nav {
+    var tab by mutableIntStateOf(0)
+}
+
 class MainActivity : ComponentActivity() {
+    companion object {
+        const val EXTRA_TAB = "tab"
+        const val TAB_ALARM = 2
+    }
+
     private val notifPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) {}
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -52,6 +62,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent { AppTheme { AppRoot() } }
         askNotificationsOnce()
+        QuickAlarm.updateShortcuts(this)
         handle(intent)
     }
 
@@ -61,6 +72,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handle(intent: Intent?) {
+        intent?.getIntExtra(EXTRA_TAB, -1)?.takeIf { it >= 0 }?.let { Nav.tab = it; intent.removeExtra(EXTRA_TAB) }
         if (intent?.getBooleanExtra(Notifier.EXTRA_INSTALL, false) == true) {
             intent.removeExtra(Notifier.EXTRA_INSTALL)
             Updater.startUpdate(this, relaunch = true)
@@ -110,7 +122,7 @@ fun AppTheme(content: @Composable () -> Unit) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AppRoot() {
-    var tab by rememberSaveable { mutableIntStateOf(0) }
+    val tab = Nav.tab
     val shell by Shell.state.collectAsState()
     val snack = remember { SnackbarHostState() }
     // Shizuku events can be missed (e.g. HiOS freezing us in the background), so poll until connected.
@@ -123,28 +135,30 @@ fun AppRoot() {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text(listOf("Debloat", "Keep alive", "History", "App")[tab]) },
+                title = { Text(listOf("Debloat", "Keep alive", "Quick alarm", "History", "App")[tab]) },
                 actions = { ShizukuChip(shell) },
             )
         },
         bottomBar = {
             NavigationBar {
-                NavigationBarItem(tab == 0, { tab = 0 }, { Icon(Icons.Filled.Delete, null) }, label = { Text("Debloat") })
-                NavigationBarItem(tab == 1, { tab = 1 }, { Icon(Icons.Filled.Lock, null) }, label = { Text("Keep alive") })
-                NavigationBarItem(tab == 2, { tab = 2 }, { Icon(Icons.AutoMirrored.Filled.List, null) }, label = { Text("History") })
-                NavigationBarItem(tab == 3, { tab = 3 }, { Icon(Icons.Filled.Settings, null) }, label = { Text("App") })
+                NavigationBarItem(tab == 0, { Nav.tab = 0 }, { Icon(Icons.Filled.Delete, null) }, label = { Text("Debloat") })
+                NavigationBarItem(tab == 1, { Nav.tab = 1 }, { Icon(Icons.Filled.Lock, null) }, label = { Text("Keep alive") })
+                NavigationBarItem(tab == 2, { Nav.tab = 2 }, { Icon(painterResource(R.drawable.ic_alarm), null) }, label = { Text("Alarm") })
+                NavigationBarItem(tab == 3, { Nav.tab = 3 }, { Icon(Icons.AutoMirrored.Filled.List, null) }, label = { Text("History") })
+                NavigationBarItem(tab == 4, { Nav.tab = 4 }, { Icon(Icons.Filled.Settings, null) }, label = { Text("App") })
             }
         },
         snackbarHost = { SnackbarHost(snack) },
     ) { pad ->
         if (DiagState.open) DiagnosticsDialog()
         Column(Modifier.padding(pad)) {
-            if (tab != 3) UpdateBanner()
+            if (tab != 4) UpdateBanner()
             Box(Modifier.weight(1f)) {
                 when (tab) {
                     0 -> DebloatScreen(shell, snack)
                     1 -> KeepAliveScreen(shell, snack)
-                    2 -> HistoryScreen(shell, snack)
+                    2 -> AlarmScreen(snack)
+                    3 -> HistoryScreen(shell, snack)
                     else -> AppScreen()
                 }
             }

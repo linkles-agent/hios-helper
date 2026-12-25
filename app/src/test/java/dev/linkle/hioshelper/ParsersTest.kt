@@ -90,4 +90,25 @@ class ParsersTest {
         }
         assertTrue(badSha.isFailure)
     }
+
+    @Test fun presets() {
+        assertEquals(listOf(15, 30, 60, 90), Parsers.parsePresets("30, 15 1h;1h30, 90m, 30"))
+        assertEquals(listOf(5, 45, 135), Parsers.parsePresets("2h15 45min 5"))
+        assertEquals(emptyList<Int>(), Parsers.parsePresets("abc, 0, 2000, -5"))
+        assertEquals("45 min", Parsers.durationLabel(45))
+        assertEquals("1 h", Parsers.durationLabel(60))
+        assertEquals("1 h 30", Parsers.durationLabel(90))
+        assertEquals("1h30", Parsers.presetToken(90))
+        assertEquals(listOf(15, 90, 120), Parsers.parsePresets(listOf(15, 90, 120).joinToString(", ") { Parsers.presetToken(it) }))
+    }
+
+    @Test fun alarmTarget() {
+        val cal = java.util.Calendar.getInstance().apply { set(2026, 11, 25, 23, 47, 40) }
+        val t = QuickAlarm.target(30, false, cal.timeInMillis)
+        assertEquals(0, t.get(java.util.Calendar.HOUR_OF_DAY)) // wraps past midnight
+        assertEquals(17, t.get(java.util.Calendar.MINUTE))
+        val r = QuickAlarm.target(30, true, cal.timeInMillis)
+        assertEquals(20, r.get(java.util.Calendar.MINUTE))
+        assertEquals(15 + 90 * 3, QuickAlarm.cycleMinutes(3))
+    }
 }
